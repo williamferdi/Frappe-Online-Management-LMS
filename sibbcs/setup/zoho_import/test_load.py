@@ -113,10 +113,14 @@ class ExtractBuilder:
 			 "department": "BIST", "level": "2", "course_type": "Core", "programs": PROGRAMME},
 		]
 		self.balances = [
-			{"zoho_id": "S1", "tuition_billed_before_erp": "10000", "tuition_paid_before_erp": "8000",
+			{"zoho_id": "S1", "tuition_billed_before_erp": "10000", "tuition_paid_before_erp": "5000",
 			 "term_6_2026_tuition_covered (Y/N)": "N", "other_amount_outstanding": "",
 			 "scholarship_total_cap": "6000", "scholarship_monthly_discount": "500",
 			 "scholarship_used_to_date": "2000", "notes": ""},
+			{"zoho_id": "S2", "tuition_billed_before_erp": "4000", "tuition_paid_before_erp": "7000",
+			 "term_6_2026_tuition_covered (Y/N)": "N", "other_amount_outstanding": "",
+			 "scholarship_total_cap": "3000", "scholarship_monthly_discount": "500",
+			 "scholarship_used_to_date": "1000", "notes": ""},
 		]
 		self.files = [("S1", "photo", "photo.png", PNG), ("S1", "Upload_Personal_Testimony", "testimony.txt", b"I was called.")]
 
@@ -222,15 +226,17 @@ class TestTheLoad(FrappeTestCase):
 		)
 		students = [load.find("Student", "S1"), load.find("Student", "S2")]
 		invoices = frappe.get_all("Fee Invoice", filters={"student": ("in", students)}, pluck="fee_type")
-		self.assertEqual(invoices, ["Monthly Tuition"], "only the opening balance")
+		self.assertEqual(sorted(invoices), ["Monthly Tuition", "Monthly Tuition"], "only the opening balances")
 
 	def test_the_opening_balance_counts_toward_the_ceiling(self):
+		"""Billed 10,000, scholarship 2,000 already given, 5,000 cash: 3,000 owed."""
 		self._run()
 
 		enrollment = load.find("Program Enrollment", "S1")
 		invoice = frappe.get_doc("Fee Invoice", load.find("Fee Invoice", "opening:S1"))
 		self.assertEqual(invoice.gross_amount, 10000)
-		self.assertEqual(invoice.outstanding_amount, 2000)
+		self.assertEqual(invoice.discount_amount, 2000)
+		self.assertEqual(invoice.outstanding_amount, 3000)
 		self.assertFalse(invoice.term)
 		self.assertEqual(fees.tuition_billed_to_date(enrollment), 10000)
 		scholarship = frappe.db.get_value(
@@ -238,6 +244,32 @@ class TestTheLoad(FrappeTestCase):
 			["scholarship_total_cap", "scholarship_monthly_discount", "scholarship_used_to_date"],
 		)
 		self.assertEqual(tuple(scholarship), (6000, 500, 2000))
+		self.assertFalse(load.find("Payment Entry", "advance:S1"), "nothing paid ahead")
+
+	def test_cash_paid_ahead_is_an_advance_the_next_tuition_takes_from(self):
+		"""S2: billed 4,000, scholarship 1,000, cash 7,000 -- 4,000 ahead."""
+		self._run()
+		student = load.find("Student", "S2")
+		enrollment = load.find("Program Enrollment", "S2")
+		opening = frappe.get_doc("Fee Invoice", load.find("Fee Invoice", "opening:S2"))
+		self.assertEqual(opening.status, "Paid")
+		advance = frappe.get_doc("Payment Entry", load.find("Payment Entry", "advance:S2"))
+		self.assertEqual((advance.amount, advance.mode, advance.unallocated_amount), (4000, "Carried Over", 4000))
+
+		raised = []
+		try:
+			first = fees.create_invoice(student, "Monthly Tuition", gross=3000, program_enrollment=enrollment)
+			raised.append(first.name)
+			self.assertEqual((first.status, first.outstanding_amount), ("Paid", 0))
+			second = fees.create_invoice(student, "Monthly Tuition", gross=3000, program_enrollment=enrollment)
+			raised.append(second.name)
+			self.assertEqual((second.status, second.outstanding_amount), ("Partly Paid", 2000))
+			self.assertEqual(frappe.db.get_value("Payment Entry", advance.name, "unallocated_amount"), 0)
+		finally:
+			# The ERP has now built on an imported student, which a purge
+			# rightly refuses; take back what this test raised.
+			frappe.db.delete("Payment Allocation", {"fee_invoice": ("in", raised or [""])})
+			frappe.db.delete("Fee Invoice", {"name": ("in", raised or [""])})
 
 	def test_documents_are_attached_privately_and_the_photo_is_set(self):
 		self._run()

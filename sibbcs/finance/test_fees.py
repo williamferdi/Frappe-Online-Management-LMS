@@ -214,6 +214,23 @@ class TestPaymentAllocation(FrappeTestCase):
 		self.assertEqual(allocated.get(old.name), 350)
 		self.assertEqual(allocated.get(new.name), 650)
 
+	def test_a_new_tuition_invoice_takes_from_money_on_account(self):
+		student = make_student(email="on-account1@example.com")
+		earlier = make_invoice(student.name, gross_amount=350)
+		entry = make_payment(student.name, 1000, [{"fee_invoice": earlier.name, "allocated_amount": 350}])
+
+		registration_fee = make_invoice(student.name, "Course Registration Fee", gross_amount=350)
+		tuition = make_invoice(student.name, "Monthly Tuition", gross_amount=1000)
+
+		self.assertEqual(registration_fee.status, "Unpaid", "only tuition draws on an advance")
+		self.assertEqual((tuition.status, tuition.outstanding_amount), ("Partly Paid", 350))
+		self.assertEqual(frappe.db.get_value("Payment Entry", entry.name, "unallocated_amount"), 0)
+
+	def test_a_tuition_invoice_with_nothing_on_account_is_left_alone(self):
+		student = make_student(email="on-account2@example.com")
+		tuition = make_invoice(student.name, "Monthly Tuition", gross_amount=1000)
+		self.assertEqual(tuition.status, "Unpaid")
+
 	def test_total_outstanding(self):
 		student = make_student(email="pay11@example.com")
 		make_invoice(student.name, gross_amount=350)

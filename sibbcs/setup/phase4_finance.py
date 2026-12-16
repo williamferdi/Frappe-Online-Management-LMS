@@ -57,7 +57,7 @@ TRIGGERS = [
 # "Online" rather than a provider name: the gateway can change (Razorpay, Jodo,
 # something else) without the payment *mode* meaning anything different. Which
 # gateway handled it is recorded separately in `payment_provider`.
-PAYMENT_MODES = ["Online", "UPI", "Bank Transfer", "Cash", "Cheque"]
+PAYMENT_MODES = ["Online", "UPI", "Bank Transfer", "Cash", "Cheque", "Carried Over"]
 
 INVOICE_STATUSES = ["Unpaid", "Partly Paid", "Paid", "Waived", "Cancelled"]
 

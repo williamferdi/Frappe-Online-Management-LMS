@@ -28,7 +28,8 @@ The stages, in order, each committed on its own:
   offerings    every run of a course in a term
   students     Student, a portal User (no mail), and the Program Enrollment
   history      one Course Registration per Zoho grade row
-  balances     from review/opening_balances_filled.csv
+  balances     from review/opening_balances_filled.csv: an opening invoice,
+               and any money paid ahead as a Carried Over advance
   files        each student's documents, as private files on their record
   progress     credits and CGPA recomputed
 """
@@ -449,10 +450,21 @@ def stage_history(ctx):
 
 
 def stage_balances(ctx):
+	"""One opening invoice per student, and any money paid ahead as an advance.
+
+	The office's sheet reads: `billed` is the tuition charged before the ERP,
+	the scholarship already given is listed on its own (`scholarship_used`),
+	and `paid` is the **cash** received. So the scholarship is the opening
+	invoice's discount, what the student still owes is billed - scholarship -
+	cash, and cash beyond that is an advance: a `Carried Over` Payment Entry
+	that each new tuition invoice takes from first (`fees.apply_advances`).
+	"""
 	sheet = ctx.sheet("opening_balances_filled.csv")
 	if sheet is None:
 		ctx.problem("balances", "-", "review/opening_balances_filled.csv is missing: the office's filled sheet")
 		return
+	day = os.path.basename(os.path.normpath(ctx.folder))
+	received_on = day if re.match(r"\d{4}-\d\d-\d\d$", day) else today()
 	for row in sheet:
 		zoho_id = (row.get("zoho_id") or "").strip()
 		enrollment = find("Program Enrollment", zoho_id)
@@ -461,10 +473,11 @@ def stage_balances(ctx):
 			continue
 		billed = flt(row.get("tuition_billed_before_erp"))
 		paid = flt(row.get("tuition_paid_before_erp"))
+		used = flt(row.get("scholarship_used_to_date"))
 		covered = (row.get("term_6_2026_tuition_covered (Y/N)") or "").strip().upper().startswith("Y")
-		if paid > billed:
-			ctx.problem("balances", zoho_id, f"paid {paid} is more than billed {billed}; enter the difference as credit by hand")
-			paid = billed
+		discount = flt(min(used, billed), 2)
+		settled = flt(min(paid, billed - discount), 2)
+		advance = flt(paid - settled, 2)
 		student = frappe.db.get_value("Program Enrollment", enrollment, "student")
 		try:
 			if billed > 0:
@@ -479,17 +492,37 @@ def stage_balances(ctx):
 						# tuition job will not bill a term twice.
 						"term": "2026-T6" if covered and frappe.db.exists("Academic Term", "2026-T6") else None,
 						"gross_amount": billed,
-						"discount_amount": 0,
-						"direct_paid_amount": paid,
+						"discount_amount": discount,
+						"direct_paid_amount": settled,
 						"due_date": today(),
-						"remarks": "Opening balance: tuition billed and paid before the ERP (from Zoho / the office's records).",
+						"remarks": "Opening balance: tuition billed before the ERP, the scholarship already given, and the cash received (from Zoho / the office's records).",
 					},
 				)
 				ctx.note("balances", "opening invoice")
+			if advance > 0.005:
+				upsert(
+					"Payment Entry",
+					f"advance:{zoho_id}",
+					{
+						"student": student,
+						"amount": advance,
+						"mode": "Carried Over",
+						"received_on": received_on,
+						"remarks": "Paid before the ERP beyond what was billed there (from the office's opening-balance sheet). Each new tuition invoice takes from it first.",
+					},
+				)
+				ctx.note("balances", "advance")
+			else:
+				stale = find("Payment Entry", f"advance:{zoho_id}")
+				if stale and not frappe.get_all("Payment Allocation", filters={"parent": stale, "parenttype": "Payment Entry"}, limit=1):
+					frappe.delete_doc("Payment Entry", stale, ignore_permissions=True, force=True)
+					ctx.note("balances", "advance removed")
+				elif stale:
+					ctx.problem("balances", zoho_id, f"the sheet no longer shows an advance, but {stale} has already been used: correct it by hand")
 			scholarship = {
 				"scholarship_total_cap": flt(row.get("scholarship_total_cap")),
 				"scholarship_monthly_discount": flt(row.get("scholarship_monthly_discount")),
-				"scholarship_used_to_date": flt(row.get("scholarship_used_to_date")),
+				"scholarship_used_to_date": used,
 			}
 			if any(scholarship.values()):
 				frappe.db.set_value("Program Enrollment", enrollment, scholarship, update_modified=False)
@@ -616,7 +649,7 @@ def _manifest(ctx):
 
 
 PURGE_ORDER = (
-	"Fee Invoice", "Course Registration", "Program Enrollment", "Student",
+	"Payment Entry", "Fee Invoice", "Course Registration", "Program Enrollment", "Student",
 	"Course Offering", "Instructor", "Academic Term", "Course",
 )
 
@@ -630,7 +663,7 @@ def purge():
 	"""
 	imported_students = frappe.get_all("Student", filters={"legacy_source": ("like", "zoho:%")}, pluck="name")
 	if imported_students:
-		for doctype in ("Course Registration", "Fee Invoice"):
+		for doctype in ("Course Registration", "Fee Invoice", "Payment Entry"):
 			newer = frappe.get_all(
 				doctype,
 				filters={"student": ("in", imported_students), "legacy_source": ("in", ("", None))},

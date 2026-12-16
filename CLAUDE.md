@@ -2192,6 +2192,17 @@ plan of 26 Nov 2026.
   kept no record of the student's; GDCS was created at ₹1,500/month, ₹26,000 ceiling; SPMF became a
   department. Students on a programme with no counterpart are held back and listed in
   `review/load_problems.csv`.
+- **The opening-balance sheet (decided 16 Dec 2026).** The office filled `tuition_paid_before_erp` with
+  the **cash** received, and the scholarship already given sits on its own in `scholarship_used_to_date`
+  (Abhinash's ₹18,000 is cash; eleven students come out at exactly ₹0 only on that reading). So the
+  opening invoice is gross = billed, **discount = scholarship used**, `direct_paid_amount` = cash up to
+  what is left; cash beyond that is an **advance**: a `Payment Entry` with mode **Carried Over**
+  (`legacy_source` `zoho:advance:<id>`, `received_on` the extract's date), unallocated. 57 of 103
+  students were ahead, ₹5,13,381.33 in all.
+- **Each new tuition invoice takes from money on account first** — `fees.apply_advances`, the Fee
+  Invoice `after_insert` hook: oldest unallocated Payment Entry first, tuition only (a registration fee
+  settled from an advance would open the course in the LMS behind the office's back), and a failure is
+  logged, never stops the invoice. Any overpayment benefits, not only carried-over ones.
 - **A carried-over registration skips today's eligibility rules** (`run_eligibility`) and **the hourly
   mark pull never asks the LMS about a carried-over offering** (`mark_pull.offerings_to_ask_about`):
   the LMS never taught it, and its marks come from Zoho.

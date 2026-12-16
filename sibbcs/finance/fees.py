@@ -94,6 +94,60 @@ def create_invoice(
 	return invoice
 
 
+def apply_advances(fee_invoice, method=None):
+	"""Settle a new tuition invoice from money the student already has on account.
+
+	A student who paid ahead -- under Zoho, carried over as a `Carried Over`
+	payment, or a gateway payment bigger than what was owed -- has a Payment
+	Entry with an unallocated balance. Without this, every new term's invoice
+	showed as due on the portal while the student sat on credit, and the
+	office had to remember to press "allocate" for each one.
+
+	Tuition only: the advances were paid as tuition, and a registration fee
+	settled from one would open the course in the LMS behind the office's back.
+	Oldest money first. A failure here never stops the invoice being raised:
+	the office can still allocate by hand.
+	"""
+	doc = fee_invoice
+	if not doc.get("student") or not doc.is_tuition() or doc.status in ("Waived", "Cancelled"):
+		return []
+	outstanding = flt(doc.outstanding_amount)
+	if outstanding <= 0:
+		return []
+
+	applied = []
+	frappe.db.savepoint("apply_advances")
+	try:
+		for row in frappe.get_all(
+			"Payment Entry",
+			filters={"student": doc.student, "unallocated_amount": (">", 0.005)},
+			fields=["name"],
+			order_by="received_on asc, creation asc",
+		):
+			if outstanding <= 0:
+				break
+			entry = frappe.get_doc("Payment Entry", row.name)
+			take = flt(min(flt(entry.unallocated_amount), outstanding), 2)
+			if take <= 0:
+				continue
+			entry.append("allocations", {"fee_invoice": doc.name, "allocated_amount": take})
+			entry.save(ignore_permissions=True)
+			applied.append((entry.name, take))
+			outstanding = flt(outstanding - take, 2)
+	except Exception:
+		frappe.db.rollback(save_point="apply_advances")
+		frappe.log_error(title=f"Could not apply advances to {doc.name}")
+		return []
+
+	if applied:
+		# The Payment Entry updated the invoice row; keep the caller's copy true.
+		doc.update(
+			frappe.db.get_value(
+				"Fee Invoice", doc.name, ["paid_amount", "outstanding_amount", "status"], as_dict=True
+			)
+		)
+	return applied
+
 # ---------------------------------------------------------------------------
 # stream 1 -- one-time lifecycle fees
 # ---------------------------------------------------------------------------

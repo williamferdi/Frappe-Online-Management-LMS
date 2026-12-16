@@ -340,6 +340,9 @@ doc_events = {
 	},
 	"Fee Invoice": {
 		"on_update": "sibbcs.finance.hooks_handlers.open_course_when_fee_settled",
+		# A student with money on account (paid ahead, or carried over from Zoho)
+		# is not shown a new term's tuition as due.
+		"after_insert": "sibbcs.finance.fees.apply_advances",
 	},
 }
 
