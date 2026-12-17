@@ -122,6 +122,7 @@ class ExtractBuilder:
 			 "scholarship_total_cap": "3000", "scholarship_monthly_discount": "500",
 			 "scholarship_used_to_date": "1000", "notes": ""},
 		]
+		self.term6 = None
 		self.files = [("S1", "photo", "photo.png", PNG), ("S1", "Upload_Personal_Testimony", "testimony.txt", b"I was called.")]
 
 	def write(self):
@@ -132,6 +133,8 @@ class ExtractBuilder:
 				json.dump(rows, handle)
 		self._csv("courses_reviewed.csv", self.courses)
 		self._csv("opening_balances_filled.csv", self.balances)
+		if self.term6:
+			self._csv("term6_enrolments_filled.csv", self.term6)
 		manifest = []
 		for record, field, filename, content in self.files:
 			path = os.path.join("files", "students", record, field, filename)
@@ -278,6 +281,47 @@ class TestTheLoad(FrappeTestCase):
 			self.assertEqual(frappe.local.conf.throttle_user_limit, 0, "lifted for the load only")
 		self.assertTrue(load.find("Student", "S1"))
 		self.assertTrue(load.find("Student", "S2"))
+
+	def _term6(self, s1, s2):
+		header = "BISTO992 Zoho Test Two"
+		self.extract.term6 = [
+			{"zoho_id": "S1", "full_name": "x", header: s1, "notes": ""},
+			{"zoho_id": "S2", "full_name": "x", header: s2, "notes": ""},
+		]
+
+	@mock.patch.object(load, "TERM6", "2031-T2")
+	def test_the_term6_sheet_registers_each_y_with_no_fee_and_tuition_to_follow(self):
+		self._term6("Y", "passed")
+
+		self._run()
+
+		name = load.find("Course Registration", "t6:S1:BISTO992")
+		self.assertTrue(name)
+		reg = frappe.get_doc("Course Registration", name)
+		self.assertEqual((reg.status, reg.course_offering), ("Active", "BISTO992-2031-T2"))
+		self.assertFalse(reg.registration_fee_invoice)
+		self.assertFalse(load.find("Course Registration", "t6:S2:BISTO992"), "passed already: not a registration")
+		student = load.find("Student", "S1")
+		self.assertFalse(frappe.get_all("Fee Invoice", filters={"student": student, "fee_type": ("!=", "Monthly Tuition")}))
+		enrollment = load.find("Program Enrollment", "S1")
+		self.assertTrue(fees.has_active_registrations(enrollment, "2031-T2"), "so the tuition job bills the term")
+
+		again = self._run(stages=("term6",))
+		self.assertEqual(dict(again["term6"]), {"unchanged": 1})
+
+	@mock.patch.object(load, "TERM6", "2031-T2")
+	def test_a_y_taken_off_the_sheet_is_withdrawn_and_a_stray_mark_is_reported(self):
+		self._term6("Y", "")
+		self._run()
+		self.assertTrue(load.find("Course Registration", "t6:S1:BISTO992"))
+
+		self._term6("", "maybe")
+		summary = self._run(stages=("term6",))
+
+		self.assertFalse(load.find("Course Registration", "t6:S1:BISTO992"))
+		self.assertEqual(summary["term6"]["removed"], 1)
+		with open(os.path.join(self.extract.folder, "review", "load_problems.csv")) as handle:
+			self.assertIn("neither Y nor blank", handle.read())
 
 	def test_faculty_who_facilitate_a_run_are_marked_facilitators(self):
 		self.extract.records["offerings"][0]["facilitator_name"] = [lookup("F1")]

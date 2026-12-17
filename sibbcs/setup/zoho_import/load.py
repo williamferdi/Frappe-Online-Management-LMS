@@ -30,6 +30,8 @@ The stages, in order, each committed on its own:
   history      one Course Registration per Zoho grade row
   balances     from review/opening_balances_filled.csv: an opening invoice,
                and any money paid ahead as a Carried Over advance
+  term6        from review/term6_enrolments_filled.csv: the Term 6 registrations
+               Zoho never recorded, Active, carried over (no Rs350 fee)
   files        each student's documents, as private files on their record
   progress     credits and CGPA recomputed
 """
@@ -58,7 +60,7 @@ from sibbcs.setup.zoho_import.review import (
 
 STAGES = (
 	"programmes", "courses", "terms", "instructors", "offerings",
-	"students", "history", "balances", "files", "progress",
+	"students", "history", "balances", "term6", "files", "progress",
 )
 
 NEW_PROGRAMMES = {
@@ -552,6 +554,84 @@ def stage_balances(ctx):
 				ctx.problem("balances", zoho_id, f"other amount outstanding {row.get('other_amount_outstanding')}: enter by hand ({row.get('notes') or 'no note'})")
 		except Exception as exc:
 			ctx.problem("balances", zoho_id, str(exc)[:300])
+
+
+# Zoho never recorded Term 6 enrolments: they come from the office's sheet.
+TERM6 = "2026-T6"
+TERM6_SKIP = ("", "PASSED", "TAKEN, NO MARK")
+
+
+def stage_term6(ctx):
+	"""Term 6 registrations, from review/term6_enrolments_filled.csv.
+
+	A row per student, a column per Term 6 course headed "<code> <title>"; Y
+	is a registration. They are carried over like the history (`legacy_source`
+	`zoho:t6:<student>:<code>`), so no Rs350 fee is raised -- Term 6
+	registration happened before the ERP -- but they are Active in a term the
+	ERP bills: the tuition job raises Term 6 tuition for each student with one,
+	and `fees.apply_advances` settles it from any advance first. A Y taken off
+	the sheet removes its registration on the next run, while it is still
+	Active.
+	"""
+	sheet = ctx.sheet("term6_enrolments_filled.csv")
+	if sheet is None:
+		ctx.problem("term6", "-", "review/term6_enrolments_filled.csv is missing: the office's Term 6 sheet")
+		return
+	start = frappe.db.get_value("Academic Term", TERM6, "start_date")
+	levels = dict(frappe.get_all("Course", fields=["name", "level"], as_list=True))
+	offerings, kept = {}, set()
+	for row in sheet:
+		zoho_id = (row.get("zoho_id") or "").strip()
+		for header, value in row.items():
+			match = re.match(r"([A-Z]{4}O\d{3})\b", header or "")
+			mark = (value or "").strip().upper()
+			if not match or mark in TERM6_SKIP:
+				continue
+			code = match.group(1)
+			if mark != "Y":
+				ctx.problem("term6", zoho_id, f"{code}: '{value}' is neither Y nor blank")
+				continue
+			enrollment = find("Program Enrollment", zoho_id)
+			if not enrollment:
+				ctx.problem("term6", zoho_id, "no enrollment loaded for this student")
+				continue
+			if code not in offerings:
+				offerings[code] = frappe.db.get_value("Course Offering", {"course": code, "term": TERM6}, "name")
+			if not offerings[code]:
+				ctx.problem("term6", zoho_id, f"no {TERM6} offering of {code} here")
+				continue
+			key = f"t6:{zoho_id}:{code}"
+			kept.add(created(key))
+			frappe.db.savepoint("zoho_term6")
+			try:
+				_doc, result = upsert(
+					"Course Registration",
+					key,
+					{
+						"program_enrollment": enrollment,
+						"course_offering": offerings[code],
+						"registration_date": start or today(),
+						"status": "Active",
+						"level_at_registration": levels.get(code),
+					},
+				)
+				ctx.note("term6", result)
+			except Exception as exc:
+				frappe.db.rollback(save_point="zoho_term6")
+				ctx.problem("term6", zoho_id, f"{code}: {str(exc)[:300]}")
+	for name, source, status in frappe.get_all(
+		"Course Registration",
+		filters={"legacy_source": ("like", "zoho:t6:%")},
+		fields=["name", "legacy_source", "status"],
+		as_list=True,
+	):
+		if source in kept:
+			continue
+		if status == "Active":
+			frappe.delete_doc("Course Registration", name, ignore_permissions=True, force=True)
+			ctx.note("term6", "removed")
+		else:
+			ctx.problem("term6", source, f"{name} is off the sheet but already {status}: correct it by hand")
 
 
 def _label(field):

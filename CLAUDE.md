@@ -2203,6 +2203,11 @@ plan of 26 Nov 2026.
   Invoice `after_insert` hook: oldest unallocated Payment Entry first, tuition only (a registration fee
   settled from an advance would open the course in the LMS behind the office's back), and a failure is
   logged, never stops the invoice. Any overpayment benefits, not only carried-over ones.
+- **Term 6 (2026-T6) enrolments are not in Zoho** (the 17 Dec 2026 extract has one stray row): the
+  office lists them in `review/term6_enrolments_filled.csv` (a Y per student per Term 6 course), and
+  the `term6` load stage makes each Y an Active, carried-over registration (`zoho:t6:<id>:<code>`):
+  no ₹350 fee, but the tuition job bills the term, advances first. Hourly limit on new Users (60):
+  the students stage lifts it for its own process.
 - **A carried-over registration skips today's eligibility rules** (`run_eligibility`) and **the hourly
   mark pull never asks the LMS about a carried-over offering** (`mark_pull.offerings_to_ask_about`):
   the LMS never taught it, and its marks come from Zoho.
