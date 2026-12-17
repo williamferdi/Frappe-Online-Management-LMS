@@ -271,6 +271,24 @@ class TestTheLoad(FrappeTestCase):
 			frappe.db.delete("Payment Allocation", {"fee_invoice": ("in", raised or [""])})
 			frappe.db.delete("Fee Invoice", {"name": ("in", raised or [""])})
 
+	def test_more_new_accounts_than_the_hourly_limit_still_arrive(self):
+		"""Production keeps Frappe's default of 60 new users an hour."""
+		with mock.patch.dict(frappe.local.conf, {"throttle_user_limit": 0}):
+			self._run()
+			self.assertEqual(frappe.local.conf.throttle_user_limit, 0, "lifted for the load only")
+		self.assertTrue(load.find("Student", "S1"))
+		self.assertTrue(load.find("Student", "S2"))
+
+	def test_faculty_who_facilitate_a_run_are_marked_facilitators(self):
+		self.extract.records["offerings"][0]["facilitator_name"] = [lookup("F1")]
+
+		self._run()
+
+		offering = load.find("Course Offering", "O1")
+		self.assertTrue(offering)
+		teacher = frappe.db.get_value("Course Offering", offering, "facilitator")
+		self.assertTrue(frappe.db.get_value("Instructor", teacher, "is_facilitator"))
+
 	def test_documents_are_attached_privately_and_the_photo_is_set(self):
 		self._run()
 

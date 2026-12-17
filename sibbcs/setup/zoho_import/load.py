@@ -257,11 +257,14 @@ def _instructor_map(ctx):
 
 def stage_instructors(ctx):
 	courses = _course_map(ctx)
+	# Zoho's Role says Faculty for some who facilitate a run all the same; an
+	# offering here refuses a facilitator not marked as one.
+	facilitating = {ref_id(f) for o in ctx.rows("offerings") for f in o.get("facilitator_name") or []}
 	for row in ctx.rows("faculty"):
 		qualified = [courses.get(ref_id(c)) for c in row.get("courses") or []]
 		values = {
 			"full_name": (row.get("facilitator_name") or "").strip(),
-			"is_facilitator": 1 if row.get("Role") == "Facilitator" else 0,
+			"is_facilitator": 1 if row.get("Role") == "Facilitator" or row["ID"] in facilitating else 0,
 			"is_active": 1,
 			"courses_qualified": [
 				{"course": c} for c in qualified if c and frappe.db.exists("Course", c)
@@ -347,6 +350,24 @@ def _enrollment_date(row, terms_by_label):
 
 
 def stage_students(ctx):
+	"""Frappe refuses the 61st new User in an hour (`throttle_user_limit`, a
+	guard against sign-up floods), and 103 students arriving at once is not
+	one. Lifted for this process only: the site's config is untouched. The
+	rehearsal of 17 Dec 2026 found it; test.local lifts the limit in its own
+	config, which is why no test had."""
+	conf = frappe.local.conf
+	before = conf.get("throttle_user_limit")
+	conf.throttle_user_limit = max(cint(before or 60), 100000)
+	try:
+		_load_students(ctx)
+	finally:
+		if before is None:
+			conf.pop("throttle_user_limit", None)
+		else:
+			conf.throttle_user_limit = before
+
+
+def _load_students(ctx):
 	starts = {name: start for name, start in frappe.get_all("Academic Term", fields=["name", "start_date"], as_list=True)}
 	for row in ctx.onboarded:
 		zoho_id = row["ID"]
