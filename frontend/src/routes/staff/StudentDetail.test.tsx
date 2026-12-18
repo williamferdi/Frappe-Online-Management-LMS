@@ -38,6 +38,7 @@ const detail: Detail = {
 	},
 	registrations: [],
 	tuition: null,
+	advance: null,
 	invoices: [],
 	promotions: [],
 	admission: {
@@ -466,5 +467,34 @@ describe('the tuition standing', () => {
 
 		expect(screen.queryByText('Tuition billed')).not.toBeInTheDocument()
 		expect(screen.queryByText('Fees')).not.toBeInTheDocument()
+	})
+})
+
+describe('the advance on account', () => {
+	it('shows how much the student has paid ahead', async () => {
+		await renderProfile({ ...detail, tuition: billing, advance: 12345 })
+
+		const fees = cardFor('Fees')
+		expect(within(fees).getByText('Advance on account')).toBeInTheDocument()
+		expect(within(fees).getByText('₹12,345')).toBeInTheDocument()
+		expect(within(fees).getByText(/settled from it first/)).toBeInTheDocument()
+	})
+
+	it('says so when nothing is paid ahead', async () => {
+		await renderProfile({ ...detail, tuition: billing, advance: 0 })
+
+		expect(within(cardFor('Fees')).getByText('Nothing paid ahead.')).toBeInTheDocument()
+	})
+
+	it('draws the Fees card for an advance even before any invoice', async () => {
+		await renderProfile({ ...detail, tuition: null, advance: 500 })
+
+		expect(within(cardFor('Fees')).getByText('Advance on account')).toBeInTheDocument()
+	})
+
+	it('shows nothing to a reader who may not see money', async () => {
+		await renderProfile({ ...detail, tuition: null, advance: null })
+
+		expect(screen.queryByText('Advance on account')).not.toBeInTheDocument()
 	})
 })

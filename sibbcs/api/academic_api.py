@@ -204,16 +204,21 @@ def student(name):
 	may_see_money = bool(frappe.has_permission("Fee Invoice", "read"))
 
 	tuition = None
-	if enrollment and may_see_money:
+	advance = None
+	if may_see_money:
 		from sibbcs.finance import fees
 
-		tuition = fees.tuition_position(enrollment.name)
+		if enrollment:
+			tuition = fees.tuition_position(enrollment.name)
+		# Paid ahead and not yet used: each new tuition invoice draws on it.
+		advance = fees.advances_on_account([name]).get(name, {}).get("amount", 0.0)
 
 	return {
 		"student": record,
 		"enrollment": enrollment,
 		"registrations": registrations,
 		"tuition": tuition,
+		"advance": advance,
 		"invoices": frappe.get_all(
 			"Fee Invoice",
 			filters={"student": name},

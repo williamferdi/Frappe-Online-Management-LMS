@@ -843,6 +843,8 @@ export interface StudentDetail {
 	}[]
 	/** Null when the reader may not see money, or there is no enrolment. */
 	tuition: TuitionPosition | null
+	/** Paid ahead and not yet used. Null when the reader may not see money. */
+	advance: number | null
 	invoices: {
 		name: string
 		fee_type: string | null
@@ -1071,6 +1073,25 @@ export interface TuitionRow extends TuitionPosition {
 export interface TuitionResponse {
 	rows: TuitionRow[]
 	summary: { students: number; at_ceiling: number; scholarship_spent: number }
+}
+
+export interface AdvanceRow {
+	student: string
+	student_name: string | null
+	student_status: string | null
+	program: string | null
+	level: string | null
+	/** Unallocated balance across the student's payments. */
+	amount: number
+	/** How many payments it is spread over. */
+	payments: number
+	/** When the oldest of them was received. */
+	since: string | null
+}
+
+export interface AdvancesResponse {
+	rows: AdvanceRow[]
+	summary: { students: number; total: number }
 }
 
 export interface ScholarshipsResponse {

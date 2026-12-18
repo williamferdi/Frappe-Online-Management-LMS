@@ -9,6 +9,7 @@ import {
 	Receipt,
 	Search,
 	TriangleAlert,
+	Wallet,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -51,14 +52,16 @@ import { FrappeError } from '@/lib/frappe'
 import { cn, formatDate, money } from '@/lib/utils'
 import type { FinanceSummary, InvoiceRow, ScholarshipRow } from '@/types'
 
+import { FinanceAdvances } from './FinanceAdvances'
 import { FinanceTuition } from './FinanceTuition'
 
-type Tab = 'invoices' | 'payments' | 'tuition' | 'scholarships'
+type Tab = 'invoices' | 'payments' | 'tuition' | 'advances' | 'scholarships'
 
 const TABS: { id: Tab; label: string; icon: typeof Receipt }[] = [
 	{ id: 'invoices', label: 'Invoices', icon: Receipt },
 	{ id: 'payments', label: 'Payments', icon: HandCoins },
 	{ id: 'tuition', label: 'Tuition', icon: GraduationCap },
+	{ id: 'advances', label: 'Advances', icon: Wallet },
 	{ id: 'scholarships', label: 'Scholarships', icon: BadgeIndianRupee },
 ]
 
@@ -76,7 +79,7 @@ export function Finance() {
 
 	return (
 		<>
-			<PageHeader title="Finance" description="Invoices, payments, tuition and scholarships" />
+			<PageHeader title="Finance" description="Invoices, payments, tuition, advances and scholarships" />
 
 			<div className="mb-4 flex flex-wrap gap-1">
 				{TABS.map((entry) => (
@@ -94,6 +97,7 @@ export function Finance() {
 			{tab === 'invoices' && <Invoices />}
 			{tab === 'payments' && <Payments />}
 			{tab === 'tuition' && <FinanceTuition />}
+			{tab === 'advances' && <FinanceAdvances />}
 			{tab === 'scholarships' && <Scholarships />}
 		</>
 	)

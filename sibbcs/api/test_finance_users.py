@@ -41,7 +41,7 @@ class TestFinanceAccess(FrappeTestCase):
 		_, _, email = make_student()
 		frappe.set_user(email)
 
-		for endpoint in (fin.invoices, fin.payments, fin.scholarships, fin.tuition):
+		for endpoint in (fin.invoices, fin.payments, fin.scholarships, fin.tuition, fin.advances):
 			with self.subTest(endpoint=endpoint.__name__):
 				with self.assertRaises(frappe.PermissionError):
 					endpoint()
@@ -219,7 +219,57 @@ class TestTuitionConsole(FrappeTestCase):
 		page = academic.student(student.name)
 
 		self.assertIsNone(page["tuition"])
+		self.assertIsNone(page["advance"])
 		self.assertEqual(page["invoices"], [])
+
+
+class TestAdvances(FrappeTestCase):
+	"""Money a student paid ahead, totalled where the office looks for it."""
+
+	def setUp(self):
+		self.student, self.enrollment, _ = make_student()
+		make_invoice(self.student.name, 1000)
+		fin.record_payment(self.student.name, 1500, "Cash")
+
+	def _row(self):
+		return next(
+			(r for r in fin.advances()["rows"] if r["student"] == self.student.name), None
+		)
+
+	def test_a_payment_beyond_what_was_owed_is_listed_as_an_advance(self):
+		row = self._row()
+
+		self.assertEqual(row["amount"], 500)
+		self.assertEqual(row["payments"], 1)
+		self.assertEqual(row["program"], self.enrollment.program)
+
+	def test_the_total_is_the_sum_of_the_rows(self):
+		result = fin.advances()
+
+		self.assertEqual(result["summary"]["students"], len(result["rows"]))
+		self.assertAlmostEqual(
+			result["summary"]["total"], sum(r["amount"] for r in result["rows"]), places=2
+		)
+
+	def test_the_student_page_shows_the_advance(self):
+		self.assertEqual(academic.student(self.student.name)["advance"], 500)
+
+	def test_a_student_with_nothing_on_account_shows_nothing(self):
+		other, _, _ = make_student()
+
+		self.assertEqual(academic.student(other.name)["advance"], 0)
+		self.assertNotIn(other.name, {r["student"] for r in fin.advances()["rows"]})
+
+	def test_new_tuition_uses_it_and_the_figure_falls(self):
+		make_invoice(
+			self.student.name,
+			amount=300,
+			fee_type="Monthly Tuition",
+			program_enrollment=self.enrollment.name,
+		)
+
+		self.assertEqual(self._row()["amount"], 200)
+		self.assertEqual(academic.student(self.student.name)["advance"], 200)
 
 
 class TestUserAdministration(FrappeTestCase):

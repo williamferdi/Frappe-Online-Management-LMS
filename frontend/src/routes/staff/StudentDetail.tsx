@@ -89,7 +89,9 @@ function Loaded({ data }: { data: Detail }) {
 				<Academic data={data} />
 
 				<div className="space-y-4">
-					{(data.invoices.length > 0 || data.tuition) && <Fees data={data} />}
+					{(data.invoices.length > 0 || data.tuition || (data.advance ?? 0) > 0) && (
+						<Fees data={data} />
+					)}
 					<Promotions data={data} />
 					{enrollment && admission && admission.manuals.length > 0 && (
 						<Manuals admission={admission} />
@@ -544,6 +546,21 @@ function Fees({ data }: { data: Detail }) {
 			</CardHeader>
 			<CardContent className="space-y-4 pt-3">
 				{data.tuition && <TuitionStanding position={data.tuition} />}
+				{data.advance !== null && (
+					<div className="flex items-start justify-between gap-2 text-sm" data-testid="advance">
+						<div>
+							<div className="font-medium">Advance on account</div>
+							<div className="text-muted-foreground text-xs">
+								{data.advance > 0
+									? 'Paid ahead. New tuition invoices are settled from it first.'
+									: 'Nothing paid ahead.'}
+							</div>
+						</div>
+						<span className="shrink-0 font-medium tabular-nums">
+							{data.advance > 0 ? money(data.advance) : '—'}
+						</span>
+					</div>
+				)}
 				<ul className="space-y-1.5 text-sm">
 					{data.invoices.map((invoice) => (
 						<li key={invoice.name} className="flex items-center justify-between gap-2">

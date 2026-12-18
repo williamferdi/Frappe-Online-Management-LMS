@@ -310,6 +310,63 @@ def tuition():
 
 
 # ---------------------------------------------------------------------------
+# advances
+# ---------------------------------------------------------------------------
+
+
+@frappe.whitelist()
+def advances():
+	"""Every student with money on account, the largest first.
+
+	An advance is a payment's unallocated balance: carried over from Zoho, or
+	a payment bigger than what was owed. Each new tuition invoice takes from it
+	first (`fees.apply_advances`), so this is how much tuition is already paid
+	for, student by student.
+	"""
+	_require_money()
+
+	from sibbcs.finance import fees
+
+	held = fees.advances_on_account()
+	students = {
+		row.name: row
+		for row in frappe.get_all(
+			"Student",
+			filters={"name": ("in", list(held) or [""])},
+			fields=["name", "full_name", "status"],
+		)
+	}
+	programs = {}
+	for row in frappe.get_all(
+		"Program Enrollment",
+		filters={"student": ("in", list(held) or [""])},
+		fields=["student", "program", "current_level"],
+		order_by="creation asc",
+	):
+		programs[row.student] = row  # the latest enrolment wins
+
+	rows = []
+	for student, money in held.items():
+		enrollment = programs.get(student)
+		rows.append(
+			{
+				"student": student,
+				"student_name": students[student].full_name if student in students else None,
+				"student_status": students[student].status if student in students else None,
+				"program": enrollment.program if enrollment else None,
+				"level": enrollment.current_level if enrollment else None,
+				**money,
+			}
+		)
+	rows.sort(key=lambda r: (-r["amount"], r["student_name"] or r["student"]))
+
+	return {
+		"rows": rows,
+		"summary": {"students": len(rows), "total": flt(sum(r["amount"] for r in rows), 2)},
+	}
+
+
+# ---------------------------------------------------------------------------
 # scholarships
 # ---------------------------------------------------------------------------
 

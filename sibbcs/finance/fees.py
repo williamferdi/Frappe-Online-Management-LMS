@@ -148,6 +148,40 @@ def apply_advances(fee_invoice, method=None):
 		)
 	return applied
 
+
+def advances_on_account(students=None):
+	"""Money each student has paid ahead and not yet used, by student.
+
+	The sum of what `apply_advances` would still draw on: each Payment Entry's
+	unallocated balance. Returns {student: {"amount", "payments", "since"}} --
+	how much, over how many payments, and the date of the oldest one. Students
+	with nothing on account are left out. `students` narrows it to those.
+	"""
+	conditions = ["docstatus < 2", "unallocated_amount > 0.005", "IFNULL(student, '') != ''"]
+	values = {}
+	if students is not None:
+		if not students:
+			return {}
+		conditions.append("student IN %(students)s")
+		values["students"] = tuple(students)
+
+	rows = frappe.db.sql(
+		f"""
+		SELECT student, SUM(unallocated_amount) AS amount,
+		       COUNT(name) AS payments, MIN(received_on) AS since
+		FROM `tabPayment Entry`
+		WHERE {" AND ".join(conditions)}
+		GROUP BY student
+		""",
+		values,
+		as_dict=True,
+	)
+	return {
+		row.student: {"amount": flt(row.amount, 2), "payments": row.payments, "since": row.since}
+		for row in rows
+	}
+
+
 # ---------------------------------------------------------------------------
 # stream 1 -- one-time lifecycle fees
 # ---------------------------------------------------------------------------

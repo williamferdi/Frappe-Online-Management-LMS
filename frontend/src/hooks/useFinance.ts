@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { frappeGet, frappePost } from '@/lib/frappe'
 import type {
+	AdvancesResponse,
 	InvoicesResponse,
 	OutstandingInvoice,
 	PaymentsResponse,
@@ -18,6 +19,7 @@ export const financeKeys = {
 	outstanding: (student: string) => ['finance', 'outstanding', student] as const,
 	scholarships: ['finance', 'scholarships'] as const,
 	tuition: ['finance', 'tuition'] as const,
+	advances: ['finance', 'advances'] as const,
 	users: (filters: UserFilters) => ['finance', 'users', filters] as const,
 	roleSummary: ['finance', 'role-summary'] as const,
 }
@@ -69,6 +71,12 @@ export const useTuition = () =>
 	useQuery({
 		queryKey: financeKeys.tuition,
 		queryFn: () => frappeGet<TuitionResponse>('sibbcs.api.finance_api.tuition'),
+	})
+
+export const useAdvances = () =>
+	useQuery({
+		queryKey: financeKeys.advances,
+		queryFn: () => frappeGet<AdvancesResponse>('sibbcs.api.finance_api.advances'),
 	})
 
 export const useScholarships = () =>
