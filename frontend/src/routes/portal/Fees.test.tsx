@@ -110,6 +110,7 @@ const data: FeesResponse = {
 }
 
 let download: ReturnType<typeof vi.fn>
+let post: ReturnType<typeof vi.fn>
 let toastError: ReturnType<typeof vi.fn>
 
 async function renderFees(response: FeesResponse = data) {
@@ -117,12 +118,13 @@ async function renderFees(response: FeesResponse = data) {
 	Object.assign(window, { user: 's@x.invalid', roles: ['Student'], csrf_token: 't' })
 
 	download = vi.fn(async () => new Blob(['%PDF'], { type: 'application/pdf' }))
+	post = vi.fn(async () => ({ settled: false, url: 'https://pay.example.invalid/checkout' }))
 	toastError = vi.fn()
 
 	vi.doMock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }))
 	vi.doMock('@/lib/frappe', async () => {
 		const actual = await vi.importActual<typeof import('@/lib/frappe')>('@/lib/frappe')
-		return { ...actual, frappeGet: vi.fn(async () => response), frappeDownload: download }
+		return { ...actual, frappeGet: vi.fn(async () => response), frappeDownload: download, frappePost: post }
 	})
 
 	URL.createObjectURL = vi.fn(() => 'blob:fake')
@@ -210,6 +212,40 @@ describe('the fees page', () => {
 			'href',
 			'https://pay.example.invalid/x',
 		)
+	})
+
+	it('with online payment on, Pay asks the server for a checkout and goes there', async () => {
+		const assign = vi.fn()
+		vi.stubGlobal('location', { ...window.location, assign })
+		await renderFees({ ...data, online_payment: true, invoices: [invoice()] })
+
+		await userEvent.click(screen.getByRole('button', { name: 'Pay' }))
+
+		expect(post).toHaveBeenCalledWith('sibbcs.api.student_fees.pay', { invoice: 'FEE-2026-00015' })
+		await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example.invalid/checkout'))
+		vi.unstubAllGlobals()
+	})
+
+	it('with online payment on, offers no Pay on an invoice with nothing owed', async () => {
+		await renderFees({
+			...data,
+			online_payment: true,
+			invoices: [invoice({ status: 'Paid', outstanding_amount: 0, paid_amount: 3000 })],
+		})
+
+		expect(screen.queryByRole('button', { name: 'Pay' })).not.toBeInTheDocument()
+	})
+
+	it('says why when the checkout cannot be started', async () => {
+		await renderFees({ ...data, online_payment: true, invoices: [invoice()] })
+		post.mockRejectedValueOnce(new Error("Online payment needs the payer's 10-digit mobile number"))
+
+		await userEvent.click(screen.getByRole('button', { name: 'Pay' }))
+
+		await waitFor(() =>
+			expect(toastError).toHaveBeenCalledWith("Online payment needs the payer's 10-digit mobile number"),
+		)
+		expect(screen.getByRole('button', { name: 'Pay' })).toBeEnabled()
 	})
 
 	it('says plainly when nothing has been billed yet', async () => {

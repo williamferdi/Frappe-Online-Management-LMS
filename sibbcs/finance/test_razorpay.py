@@ -40,8 +40,8 @@ NOT_FIELDS = {"doctype"}
 CHILD_TABLES = {"allocations": "Payment Allocation"}
 
 
-def _module_tree():
-	return ast.parse(inspect.getsource(razorpay))
+def _module_tree(module=razorpay):
+	return ast.parse(inspect.getsource(module))
 
 
 def _pairs(dict_node):
@@ -59,15 +59,17 @@ def _pairs(dict_node):
 	return out
 
 
-def _writes():
+def _writes(module=razorpay):
 	"""Every (doctype, fieldname, literal value or None, lineno) the module writes.
+
+	Any gateway module can be walked -- test_jodo does the same check on jodo.py.
 
 	Only `frappe.get_doc({...})` and `<doc>.db_set({...})` count. Walking every
 	dict literal instead would drag in each function's return payload, whose
 	keys are not fields and never were.
 	"""
 	out = []
-	for node in ast.walk(_module_tree()):
+	for node in ast.walk(_module_tree(module)):
 		if not isinstance(node, ast.Call) or not node.args:
 			continue
 		func = node.func
@@ -86,7 +88,7 @@ def _writes():
 		elif func.attr == "db_set":
 			receiver = func.value.id if isinstance(func.value, ast.Name) else None
 			assert receiver in DB_SET_RECEIVERS, (
-				f"razorpay.py line {node.lineno}: db_set on an unmapped receiver "
+				f"{module.__name__} line {node.lineno}: db_set on an unmapped receiver "
 				f"{receiver!r}. Add it to DB_SET_RECEIVERS so its fields are checked."
 			)
 			out.extend(

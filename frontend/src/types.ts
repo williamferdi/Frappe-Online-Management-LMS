@@ -177,6 +177,8 @@ export interface FeesResponse {
 	invoices: FeeInvoiceRow[]
 	payments: FeePayment[]
 	statement: { rows: StatementRow[]; charges: number; credits: number; balance: number }
+	/** Whether this student may pay online now (gateway configured, and not held to a trial list). */
+	online_payment?: boolean
 }
 
 export interface GradesResponse {

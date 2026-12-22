@@ -16,6 +16,7 @@ refusal cannot be used to find out which receipt numbers are real.
 Three views of the same facts:
 
   fees()       the page -- invoices, payments, and a statement
+  pay()        a payment-gateway checkout for one of your own invoices
   receipt()    one payment, as a PDF
   statement()  the whole account, as a PDF
 
@@ -260,6 +261,7 @@ def fees():
 			"invoices": [],
 			"payments": [],
 			"statement": _statement([], []),
+			"online_payment": False,
 		}
 
 	invoices, payments, statement = _facts(header)
@@ -270,7 +272,45 @@ def fees():
 		"invoices": invoices,
 		"payments": payments,
 		"statement": statement,
+		"online_payment": _online_payment(),
 	}
+
+
+def _online_payment():
+	"""May this student be offered a Pay button? See gateway.is_configured."""
+	from sibbcs.finance import gateway
+
+	return gateway.is_configured()
+
+
+@frappe.whitelist(methods=["POST"])
+def pay(invoice):
+	"""A checkout URL for one of the signed-in student's own unpaid invoices.
+
+	Made on demand, through the gateway boundary, so the page never needs to
+	know which provider is live. Somebody else's invoice and one that does not
+	exist get the same answer.
+	"""
+	header = _me()
+	row = frappe.db.get_value(
+		"Fee Invoice", invoice, ["student", "status", "outstanding_amount"], as_dict=True
+	)
+	if not header or not row or row.student != header["student"]:
+		frappe.throw(_("Invoice not found."), frappe.DoesNotExistError)
+
+	if row.status in NOTHING_OWED or flt(row.outstanding_amount) <= 0:
+		return {"settled": True, "url": None}
+
+	if not _online_payment():
+		frappe.throw(
+			_("Online payment is not available yet. Please contact the Accounts "
+			  "Office to settle this fee."),
+			title=_("Payment Unavailable"),
+		)
+
+	from sibbcs.finance import gateway
+
+	return {"settled": False, "url": gateway.create_payment_link(invoice)}
 
 
 # ---------------------------------------------------------------------------

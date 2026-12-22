@@ -1,11 +1,47 @@
 {% extends "templates/sibbcs_public.html" %}
 
-{% block title %}Application fee{% endblock %}
+{% block title %}{% if found %}Application fee{% else %}Fee payment{% endif %}{% endblock %}
 
 {% block page_content %}
 <div class="fee-status">
 
-  {% if not found %}
+  {% if not found and invoice and invoice_paid %}
+    <div class="alert alert-success">
+      <h3>Payment received</h3>
+      <p>
+        Thank you. Invoice <b>{{ invoice }}</b>{% if fee_type %} ({{ fee_type }}){% endif %}
+        is now <b>{{ invoice_status }}</b>. Your receipt is on your Fees page.
+      </p>
+    </div>
+    <p><a class="btn btn-primary" href="/portal/fees">Go to my fees</a></p>
+
+  {% elif not found and invoice %}
+    <div class="alert alert-info">
+      <h3>Confirming your payment</h3>
+      <p>
+        We have not yet seen the payment for invoice <b>{{ invoice }}</b> confirmed
+        by the payment gateway. If you have just paid, this usually clears within a
+        minute, and this page checks again by itself.
+      </p>
+      <p>
+        If money has left your account and this page still says ₹{{ outstanding }}
+        is outstanding after an hour, contact the Accounts Office with the
+        invoice number. Please do not pay a second time.
+      </p>
+    </div>
+    <p><a class="btn btn-default" href="/portal/fees">Go to my fees</a></p>
+
+  {% elif not found and not application %}
+    <div class="alert alert-info">
+      <h3>Thank you</h3>
+      <p>
+        If you have just paid, your payment will show on your
+        <a href="/portal/fees">Fees page</a> once the payment gateway confirms it,
+        usually within a minute.
+      </p>
+    </div>
+
+  {% elif not found %}
     <div class="alert alert-warning">
       <h3>We could not find that application</h3>
       <p>Please check the link, or contact the Admissions Office with your reference.</p>
@@ -63,6 +99,21 @@
   .fee-status ol { padding-left: 20px; }
   .fee-status li { margin-bottom: 6px; }
 </style>
+
+{% if not found and invoice and not invoice_paid %}
+<script>
+  // Each load of this page asks the gateway again, so a reload is the check.
+  // A handful of tries, then the student is left with the words above.
+  (function () {
+    const key = "fee-paid-tries:" + {{ invoice | tojson }};
+    const tries = Number(sessionStorage.getItem(key) || 0);
+    if (tries < 8) {
+      sessionStorage.setItem(key, String(tries + 1));
+      setTimeout(() => window.location.reload(), 5000);
+    }
+  })();
+</script>
+{% endif %}
 
 {% if found and not paid %}
 <script>

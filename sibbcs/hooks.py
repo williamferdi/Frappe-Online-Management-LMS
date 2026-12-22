@@ -263,6 +263,11 @@ scheduler_events = {
 		# the price of not storing a key to this system over there.
 		"*/15 * * * *": [
 			"sibbcs.admissions.entrance_exam.pull_marked_exams",
+			# A Jodo payment is recorded by asking Jodo, never by believing a
+			# redirect or a webhook body. This sweep asks about every open
+			# order, so a student who closed the tab still ends up recorded.
+			# No-op until Jodo is configured.
+			"sibbcs.finance.jodo.reconcile_open_orders",
 		],
 	},
 	# The hourly `lms_sync.sync_pending` sweep was here, retrying registrations

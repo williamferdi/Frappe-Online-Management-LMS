@@ -6,7 +6,7 @@ the schema, the public form, the return page or the fee engine.
 
 Which provider is live is site config, not code:
 
-    bench --site online.sibbc.org set-config payment_provider razorpay
+    bench --site online.sibbc.org set-config payment_provider jodo   # or razorpay
 
 A provider module must expose:
 
@@ -25,6 +25,7 @@ from frappe import _
 
 PROVIDERS = {
 	"razorpay": "sibbcs.finance.razorpay",
+	"jodo": "sibbcs.finance.jodo",
 }
 
 DEFAULT_PROVIDER = "razorpay"
@@ -48,10 +49,44 @@ def get_provider(name=None):
 
 
 def is_configured(name=None):
+	"""Can the signed-in user be offered online payment right now?
+
+	False when the provider has no keys, and also while the gateway is being
+	trialled: with `payment_test_users` set in site config, only the users it
+	names (plus Administrator) see a Pay button or get a link. Everyone else --
+	guests on the application form included -- is told to pay at the office, as
+	if no gateway were configured. That is what lets a UAT gateway sit on the
+	live site without a real student ever reaching a test checkout:
+
+	    bench --site online.sibbc.org set-config --parse payment_test_users \
+	        '["teststudent@example.org"]'
+
+	Remove the key to open online payment to everybody.
+	"""
 	try:
-		return bool(get_provider(name).is_configured())
+		if not get_provider(name).is_configured():
+			return False
 	except Exception:
 		return False
+	return _allowed_now()
+
+
+def test_users():
+	"""The trial list, or None when online payment is open to everybody."""
+	users = frappe.conf.get("payment_test_users")
+	if not users:
+		return None
+	if isinstance(users, str):
+		users = [u.strip() for u in users.split(",")]
+	return {u.strip().lower() for u in users if u and u.strip()}
+
+
+def _allowed_now():
+	users = test_users()
+	if users is None:
+		return True
+	user = (frappe.session.user or "").lower()
+	return user == "administrator" or user in users
 
 
 def create_payment_link(fee_invoice, name=None):
@@ -100,9 +135,12 @@ def status():
 	"""Small report for the Desk: which gateway is live and is it usable."""
 	frappe.only_for(("Accounts", "System Manager", "Registrar"))
 	name = active_provider()
+	provider = get_provider(name)
 	return {
 		"provider": name,
-		"configured": is_configured(name),
+		"configured": bool(provider.is_configured()),
+		"environment": getattr(provider, "environment", lambda: "")(),
+		"test_users": sorted(test_users() or []),
 		"webhook_url": webhook_url(name),
 		"known_providers": sorted(PROVIDERS),
 	}

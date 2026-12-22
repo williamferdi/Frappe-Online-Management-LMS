@@ -17,7 +17,7 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useFees } from '@/hooks/useStudent'
-import { frappeDownload } from '@/lib/frappe'
+import { frappeDownload, frappePost } from '@/lib/frappe'
 import { cn, formatDate, money } from '@/lib/utils'
 import type { FeeInvoiceRow, FeePayment, FeesResponse } from '@/types'
 
@@ -104,7 +104,7 @@ function Loaded({ data }: { data: FeesResponse }) {
 				</TabsList>
 
 				<TabsContent value="invoices">
-					<Invoices rows={data.invoices} />
+					<Invoices rows={data.invoices} online={Boolean(data.online_payment)} />
 				</TabsContent>
 
 				<TabsContent value="payments">
@@ -182,7 +182,43 @@ function Empty({ title, detail }: { title: string; detail: string }) {
 	)
 }
 
-function Invoices({ rows }: { rows: FeeInvoiceRow[] }) {
+/**
+ * Send the student to the gateway's checkout for one invoice.
+ *
+ * The link is made when Pay is pressed rather than stored ahead of time: the
+ * server reuses an open checkout while it still asks for the right amount and
+ * makes a fresh one when the amount owed has moved.
+ */
+function PayButton({ invoice }: { invoice: string }) {
+	const [busy, setBusy] = useState(false)
+
+	async function pay() {
+		setBusy(true)
+		try {
+			const result = await frappePost<{ settled: boolean; url: string | null }>(
+				'sibbcs.api.student_fees.pay',
+				{ invoice },
+			)
+			if (result.url) {
+				window.location.assign(result.url)
+				return
+			}
+			toast.success('This invoice is already paid.')
+			setBusy(false)
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : 'Payment could not be started.')
+			setBusy(false)
+		}
+	}
+
+	return (
+		<Button size="sm" onClick={pay} disabled={busy}>
+			{busy ? 'Opening…' : 'Pay'}
+		</Button>
+	)
+}
+
+function Invoices({ rows, online = false }: { rows: FeeInvoiceRow[]; online?: boolean }) {
 	if (rows.length === 0) {
 		return (
 			<Empty
@@ -238,11 +274,16 @@ function Invoices({ rows }: { rows: FeeInvoiceRow[] }) {
 									<div className="flex flex-wrap items-center gap-1.5">
 										<Badge variant={STATUS_TONE[row.status] ?? 'muted'}>{row.status}</Badge>
 										{row.overdue && <Badge variant="destructive">Overdue</Badge>}
-										{row.payment_link && row.outstanding_amount > 0 && (
-											<Button size="sm" asChild>
-												<a href={row.payment_link}>Pay</a>
-											</Button>
-										)}
+										{row.outstanding_amount > 0 &&
+											(online ? (
+												<PayButton invoice={row.name} />
+											) : (
+												row.payment_link && (
+													<Button size="sm" asChild>
+														<a href={row.payment_link}>Pay</a>
+													</Button>
+												)
+											))}
 									</div>
 								</TableCell>
 							</TableRow>
