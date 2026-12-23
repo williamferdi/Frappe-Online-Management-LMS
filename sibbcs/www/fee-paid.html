@@ -15,6 +15,22 @@
     </div>
     <p><a class="btn btn-primary" href="/portal/fees">Go to my fees</a></p>
 
+  {% elif not found and invoice and attempt_failed %}
+    <div class="alert alert-warning">
+      <h3>Payment not completed</h3>
+      <p>
+        The payment for invoice <b>{{ invoice }}</b> did not go through{% if failure_reason %}
+        because {{ failure_reason }}{% endif %}. Nothing has been recorded against it,
+        and ₹{{ outstanding }} is still to pay.
+      </p>
+      <p>
+        Press <b>Pay</b> on your Fees page to try again; you will get a fresh
+        payment page. If money left your account for this attempt, contact the
+        Accounts Office with the invoice number instead of paying again.
+      </p>
+    </div>
+    <p><a class="btn btn-primary" href="/portal/fees">Go to my fees</a></p>
+
   {% elif not found and invoice %}
     <div class="alert alert-info">
       <h3>Confirming your payment</h3>
@@ -64,6 +80,28 @@
       <li>If successful, you receive an offer and your student login.</li>
     </ol>
 
+  {% elif attempt_failed %}
+    <div class="alert alert-warning">
+      <h3>Payment not completed</h3>
+      <p>
+        Your application <b>{{ application }}</b> is saved, but the fee payment did
+        not go through{% if failure_reason %} because {{ failure_reason }}{% endif %}.
+      </p>
+    </div>
+
+    {% if payment_url and outstanding %}
+      <p>
+        <a class="btn btn-primary" href="{{ payment_url }}" rel="noopener">
+          Try again: pay ₹{{ outstanding }}
+        </a>
+      </p>
+    {% else %}
+      <p>
+        Please contact the Admissions Office with your reference
+        <b>{{ application }}</b> for a new payment link.
+      </p>
+    {% endif %}
+
   {% else %}
     <div class="alert alert-info">
       <h3>Confirming your payment</h3>
@@ -100,7 +138,7 @@
   .fee-status li { margin-bottom: 6px; }
 </style>
 
-{% if not found and invoice and not invoice_paid %}
+{% if not found and invoice and not invoice_paid and not attempt_failed %}
 <script>
   // Each load of this page asks the gateway again, so a reload is the check.
   // A handful of tries, then the student is left with the words above.
@@ -115,7 +153,7 @@
 </script>
 {% endif %}
 
-{% if found and not paid %}
+{% if found and not paid and not attempt_failed %}
 <script>
   // Razorpay's redirect often beats the webhook. Re-check a few times rather
   // than making the candidate guess whether to refresh.

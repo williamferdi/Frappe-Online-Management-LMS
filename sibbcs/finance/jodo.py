@@ -45,7 +45,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import cint, flt, getdate, nowdate
 
 from sibbcs.finance.gateway import public_url as gateway_public_url
 
@@ -73,6 +73,15 @@ HANDLED_EVENTS = ("order.payment.debited", "order.payment.settled")
 
 # An invoice in one of these has nothing left to collect.
 SETTLED = ("Paid", "Waived", "Cancelled")
+
+# How long a checkout link we made is handed out again. Jodo expires its
+# payment pages but its order API does not say when: an expired order still
+# reads "unpaid", with no creation or expiry time. On 22 Dec 2026 a 20-hour-old
+# order was reused and the payer landed on ORDER_EXPIRED. So the link is reused
+# only while we know it is young -- long enough to absorb a double click or a
+# trip back to the Fees page -- and otherwise a fresh order is made. Overridable
+# per site with jodo_order_reuse_minutes.
+REUSE_MINUTES = 10
 
 
 class JodoError(Exception):
@@ -228,13 +237,60 @@ def fetch_order(order_id):
 	return _request("GET", f"{ORDERS_PATH}/{order_id}")
 
 
+def _reuse_minutes():
+	return cint(frappe.conf.get("jodo_order_reuse_minutes")) or REUSE_MINUTES
+
+
+def _young_key(order_id):
+	# Unprefixed: RedisWrapper.exists() adds the site prefix itself, while the
+	# plain redis set() below needs it added by hand with make_key().
+	return f"sibbcs:jodo-order-young:{order_id}"
+
+
+def _mark_young(order_id):
+	"""Note that this order was made just now. The key expires on its own.
+
+	Redis SET/EXISTS, not cache.set_value/get_value: those go through
+	frappe.local.cache, where an earlier miss is remembered as None for the
+	rest of the request (see public_form._rate_limit).
+	"""
+	try:
+		cache = frappe.cache()
+		cache.set(cache.make_key(_young_key(order_id)), "1", ex=_reuse_minutes() * 60)
+	except Exception:
+		# Without the note the next Pay makes a new order -- the safe side.
+		frappe.log_error(title="Jodo: could not note a new order in the cache")
+
+
+def _is_young(order_id):
+	if not order_id:
+		return False
+	try:
+		return bool(frappe.cache().exists(_young_key(order_id)))
+	except Exception:
+		return False
+
+
+def fresh_link(invoice):
+	"""The stored Jodo checkout link if it is still young enough to work, else None.
+
+	For pages that show a Pay button without asking Jodo first.
+	"""
+	if invoice.get("payment_provider") != PROVIDER_NAME:
+		return invoice.get("payment_link")
+	if invoice.get("payment_link") and _is_young(invoice.get("payment_reference")):
+		return invoice.get("payment_link")
+	return None
+
+
 def create_payment_link(fee_invoice):
 	"""A Jodo checkout URL for what is outstanding on this invoice.
 
-	An open order is reused while it still asks for exactly what is owed, so
-	pressing Pay twice does not leave two live orders for one invoice. Once the
-	outstanding figure moves (a part-payment at the office, a scholarship), a
-	fresh order is made for the new figure: an order's amount is fixed.
+	An open order is reused for a few minutes (REUSE_MINUTES) while it still
+	asks for exactly what is owed, so a double click does not leave two live
+	orders for one invoice. After that, or once the outstanding figure moves (a
+	part-payment at the office, a scholarship), a fresh order is made: Jodo
+	expires its pages without saying when, and an order's amount is fixed.
 	"""
 	invoice = frappe.get_doc("Fee Invoice", fee_invoice)
 
@@ -263,7 +319,11 @@ def create_payment_link(fee_invoice):
 					_("{0} has already been paid. Thank you.").format(invoice.name),
 					title=_("Already Paid"),
 				)
-		elif order and _order_amount(order) == flt(invoice.outstanding_amount, 2):
+		elif (
+			order
+			and _is_young(invoice.payment_reference)
+			and _order_amount(order) == flt(invoice.outstanding_amount, 2)
+		):
 			return invoice.payment_link
 
 	outstanding = flt(invoice.outstanding_amount, 2)
@@ -311,6 +371,7 @@ def create_payment_link(fee_invoice):
 		},
 		update_modified=False,
 	)
+	_mark_young(data["order_id"])
 	return data["redirect_url"]
 
 

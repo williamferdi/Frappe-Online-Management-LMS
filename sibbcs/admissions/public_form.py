@@ -348,7 +348,7 @@ def payment_status(application):
 		as_dict=True,
 	)
 
-	from sibbcs.finance import fees
+	from sibbcs.finance import fees, jodo
 
 	invoice = fees.application_fee_invoice(application)
 
@@ -361,7 +361,8 @@ def payment_status(application):
 		"state": doc.workflow_state or "Draft",
 		"amount": invoice.net_amount if invoice else None,
 		"outstanding": invoice.outstanding_amount if invoice else None,
-		"payment_url": invoice.payment_link if invoice else None,
+		# Not a Jodo link old enough to have expired: no button beats a dead one.
+		"payment_url": jodo.fresh_link(invoice) if invoice else None,
 	}
 
 

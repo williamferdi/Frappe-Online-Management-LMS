@@ -14,6 +14,12 @@ paid (`jodo.sync_invoice`). For Razorpay the webhook records it, and this page
 only reports. Either way the page says "confirming" rather than claiming a
 success it has not seen.
 
+When checkout does not complete, Jodo still sends the payer here, adding
+`status=error&message=...` (an expired page gives "...ORDER_EXPIRED"). Those
+words are as unsigned as the rest of the address, so they only choose which
+explanation to show, never what is recorded, and the message itself is never
+echoed back onto the page.
+
 Frappe maps `-` to `_` when resolving a page controller, so fee-paid.html is
 served by fee_paid.py -- see www/test_www_pages.py.
 """
@@ -24,6 +30,14 @@ from frappe.utils import flt
 no_cache = 1
 
 SETTLED = ("Paid", "Waived", "Cancelled")
+
+# What the gateway puts in ?status= when checkout did not complete.
+FAILED = ("error", "failed", "failure", "cancelled", "canceled")
+
+# Codes we can explain. Anything else gets the general wording.
+REASONS = {
+	"ORDER_EXPIRED": "the payment page had expired",
+}
 
 
 def get_context(context):
@@ -37,6 +51,8 @@ def get_context(context):
 		if not application:
 			application = frappe.db.get_value("Fee Invoice", invoice, "admission_application")
 
+	_attempt(context)
+
 	context.application = application
 	context.found = bool(application and frappe.db.exists("Admission Application", application))
 
@@ -48,6 +64,19 @@ def get_context(context):
 
 	context.update(payment_status(application))
 	return context
+
+
+def _attempt(context):
+	"""Did the gateway send the payer back from a checkout that failed?"""
+	status = (frappe.form_dict.get("status") or "").strip().lower()
+	context.attempt_failed = status in FAILED
+	context.failure_reason = None
+	if context.attempt_failed:
+		message = (frappe.form_dict.get("message") or "").upper()
+		for code, words in REASONS.items():
+			if code in message:
+				context.failure_reason = words
+				break
 
 
 def _confirm_with_gateway(invoice):

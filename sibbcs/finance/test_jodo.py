@@ -198,6 +198,33 @@ class TestCreatingAnOrder(FrappeTestCase):
 		self.assertEqual(first, second)
 		self.assertEqual(len(fake.created), 1)
 
+	def test_an_order_past_the_reuse_window_is_replaced(self):
+		"""Jodo expires its pages without saying so: an old order still reads
+		"unpaid". On 22 Dec 2026 a 20-hour-old one was handed out again and the
+		payer met ORDER_EXPIRED."""
+		with jodo_live() as fake:
+			first = jodo.create_payment_link(self.invoice.name)
+			old = frappe.db.get_value("Fee Invoice", self.invoice.name, "payment_reference")
+			frappe.cache().delete(frappe.cache().make_key(jodo._young_key(old)))
+			second = jodo.create_payment_link(self.invoice.name)
+
+		self.assertNotEqual(first, second)
+		self.assertEqual(len(fake.created), 2)
+		self.assertNotEqual(frappe.db.get_value("Fee Invoice", self.invoice.name, "payment_reference"), old)
+
+	def test_fresh_link_hands_out_only_a_young_jodo_link(self):
+		with jodo_live():
+			url = jodo.create_payment_link(self.invoice.name)
+		invoice = frappe.get_doc("Fee Invoice", self.invoice.name)
+		self.assertEqual(jodo.fresh_link(invoice), url)
+
+		frappe.cache().delete(frappe.cache().make_key(jodo._young_key(invoice.payment_reference)))
+		self.assertIsNone(jodo.fresh_link(invoice))
+
+	def test_fresh_link_leaves_other_gateways_links_alone(self):
+		row = frappe._dict(payment_provider="Razorpay", payment_link="https://rzp.example.invalid/x", payment_reference="plink_1")
+		self.assertEqual(jodo.fresh_link(row), "https://rzp.example.invalid/x")
+
 	def test_a_new_order_is_made_when_the_amount_owed_moves(self):
 		with jodo_live() as fake:
 			jodo.create_payment_link(self.invoice.name)
@@ -411,6 +438,35 @@ class TestWebhook(FrappeTestCase):
 		event["event"] = "payment_link.payment.expired"
 		with jodo_live():
 			self.assertEqual(self._post(event)["status"], "ignored")
+
+
+class TestReturnAfterAFailedCheckout(FrappeTestCase):
+	"""What /fee-paid makes of the status Jodo adds when checkout did not complete."""
+
+	def _attempt(self, **query):
+		from sibbcs.www import fee_paid
+
+		context = frappe._dict()
+		with mock.patch.object(frappe.local, "form_dict", frappe._dict(query)):
+			fee_paid._attempt(context)
+		return context
+
+	def test_an_expired_page_is_explained(self):
+		context = self._attempt(
+			invoice="FEE-X", status="error",
+			message="Get payment page failed with error : ORDER_EXPIRED",
+		)
+		self.assertTrue(context.attempt_failed)
+		self.assertEqual(context.failure_reason, "the payment page had expired")
+
+	def test_an_unknown_failure_gets_the_general_wording_not_the_raw_message(self):
+		context = self._attempt(invoice="FEE-X", status="error", message="<script>x</script>")
+		self.assertTrue(context.attempt_failed)
+		self.assertIsNone(context.failure_reason)
+
+	def test_a_normal_return_is_not_a_failure(self):
+		self.assertFalse(self._attempt(invoice="FEE-X").attempt_failed)
+		self.assertFalse(self._attempt(invoice="FEE-X", status="success").attempt_failed)
 
 
 class TestStudentPay(FrappeTestCase):

@@ -245,13 +245,15 @@ def pay_registration(registration):
 	invoice = frappe.db.get_value(
 		"Fee Invoice",
 		row.registration_fee_invoice,
-		["status", "payment_link"],
+		["status", "payment_link", "payment_provider"],
 		as_dict=True,
 	)
 	if invoice.status in ("Paid", "Waived", "Cancelled"):
 		return {"settled": True, "url": None}
 
-	if invoice.payment_link:
+	# A stored Razorpay link stays valid. A Jodo page expires without notice,
+	# so for Jodo the gateway decides whether the stored one can be reused.
+	if invoice.payment_link and invoice.payment_provider != "Jodo":
 		return {"settled": False, "url": invoice.payment_link}
 
 	from sibbcs.finance import gateway
